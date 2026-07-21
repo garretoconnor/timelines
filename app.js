@@ -923,6 +923,27 @@ async function copyText(text, btn, src) {
 $('shCopyLink').addEventListener('click', e => copyText(shLink.value, e.currentTarget, shLink));
 $('shCopyEmbed').addEventListener('click', e => copyText(shEmbed.value, e.currentTarget, shEmbed));
 
+/* clear */
+
+const confirmClearEl = $('confirmClear');
+
+$('btnClear').addEventListener('click', () => {
+  closeEditor();
+  closeShare();
+  confirmClearEl.showModal();
+});
+
+$('cfCancel').addEventListener('click', () => confirmClearEl.close());
+
+$('cfConfirm').addEventListener('click', () => {
+  confirmClearEl.close();
+  closeEditor();
+  state = seed();
+  renderAll();
+  persist();
+  toast('Timeline cleared');
+});
+
 /* shared-view banner */
 
 function leaveSharedView() {
