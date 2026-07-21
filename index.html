@@ -17,6 +17,7 @@
   </div>
   <div class="readout" id="readout"></div>
   <nav class="toolbar" aria-label="Timeline actions">
+    <button type="button" class="btn tb-btn" id="btnClear">Clear</button>
     <button type="button" class="btn tb-btn" id="btnImport">Import</button>
     <button type="button" class="btn tb-btn" id="btnExport">Export</button>
     <button type="button" class="btn tb-btn" id="btnShare">Share</button>
@@ -69,6 +70,15 @@
   </label>
   <p class="sh-note">The link carries the entire timeline in its URL — nothing is uploaded. Copy it again after making changes.</p>
 </div>
+
+<dialog class="confirm" id="confirmClear">
+  <div class="cf-title">Clear timeline?</div>
+  <p class="cf-text">All tracks and regions will be removed and the timeline will reset to a blank state. This can’t be undone.</p>
+  <div class="cf-foot">
+    <button type="button" class="btn" id="cfCancel">Cancel</button>
+    <button type="button" class="btn btn-danger" id="cfConfirm">Clear timeline</button>
+  </div>
+</dialog>
 
 <input type="file" id="fileImport" accept=".json,application/json" hidden>
 <div class="toast" id="toast" hidden></div>
