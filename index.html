@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Timelines</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cg stroke='%232a78d6' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M3 13V9'/%3E%3Cpath d='M8 13V3'/%3E%3Cpath d='M13 13V6'/%3E%3C/g%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wordmark">
+    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13V9"/><path d="M8 13V3"/><path d="M13 13V6"/></g></svg>
+    <span>timelines</span>
+  </div>
+  <div class="readout" id="readout"></div>
+  <nav class="toolbar" aria-label="Timeline actions">
+    <button type="button" class="btn tb-btn" id="btnImport">Import</button>
+    <button type="button" class="btn tb-btn" id="btnExport">Export</button>
+    <button type="button" class="btn tb-btn" id="btnShare">Share</button>
+  </nav>
+</header>
+
+<div class="banner" id="banner" hidden>
+  <span class="bn-text">Viewing a shared timeline — read-only</span>
+  <button type="button" class="btn" id="bnCopy">Make an editable copy</button>
+  <button type="button" class="btn" id="bnMine">Open my timeline</button>
+</div>
+
+<section class="legend" id="legend" hidden aria-label="Color legend"></section>
+
+<main class="chart" id="chart">
+  <div class="axis-row">
+    <div class="corner"></div>
+    <div class="axis" id="axis"></div>
+  </div>
+  <div class="body-wrap" id="bodyWrap">
+    <div class="grid" id="grid" aria-hidden="true"></div>
+    <div class="rows" id="rows"></div>
+    <div class="hint" id="hint" hidden></div>
+  </div>
+  <div class="addrow">
+    <button type="button" class="add-track" id="addTrack">+ Add track</button>
+  </div>
+</main>
+
+<div class="tooltip" id="tooltip" hidden></div>
+
+<div class="editor" id="editor" hidden>
+  <input id="edLabel" class="ed-label" type="text" placeholder="Region label" autocomplete="off" spellcheck="false">
+  <div class="swatches" id="edSwatches" aria-label="Region color"></div>
+  <label class="ed-field"><span>Start</span><input id="edStart" type="datetime-local" step="1"></label>
+  <label class="ed-field"><span>End</span><input id="edEnd" type="datetime-local" step="1"></label>
+  <div class="ed-foot">
+    <button type="button" class="btn btn-danger" id="edDelete">Delete</button>
+    <button type="button" class="btn" id="edDone">Done</button>
+  </div>
+</div>
+
+<div class="share" id="share" hidden>
+  <div class="sh-title">Share timeline</div>
+  <label class="sh-field"><span>Link</span>
+    <div class="sh-row"><input id="shLink" type="text" readonly spellcheck="false"><button type="button" class="btn" id="shCopyLink">Copy</button></div>
+  </label>
+  <label class="sh-field"><span>Embed code</span>
+    <div class="sh-row"><textarea id="shEmbed" rows="4" readonly spellcheck="false"></textarea><button type="button" class="btn" id="shCopyEmbed">Copy</button></div>
+  </label>
+  <p class="sh-note">The link carries the entire timeline in its URL — nothing is uploaded. Copy it again after making changes.</p>
+</div>
+
+<input type="file" id="fileImport" accept=".json,application/json" hidden>
+<div class="toast" id="toast" hidden></div>
+
+<script src="app.js" defer></script>
+</body>
+</html>
