@@ -8,6 +8,7 @@ const COLOR_COUNT = COLOR_NAMES.length;
 
 const S = 1000, MINU = 60 * S, HR = 60 * MINU, DAY = 24 * HR;
 const MON = 30.4375 * DAY, YR = 365.25 * DAY;
+const MAX_DATE_MS = 8.64e15;
 const UNIT_MS = { s: S, m: MINU, h: HR, d: DAY, mo: MON, y: YR };
 const MIN_TICK_PX = { s: 84, m: 66, h: 58, d: 62, mo: 58, y: 58 };
 const STEPS = [
@@ -63,12 +64,11 @@ function seed() {
 function load() {
   try {
     const st = JSON.parse(localStorage.getItem(LS_KEY));
-    if (!st || !Array.isArray(st.tracks)) return null;
-    st.seq ??= 1;
-    st.lastColor ??= 0;
-    st.colorLabels ??= {};
-    for (const t of st.tracks) { t.regions ??= []; t.label ??= ''; }
-    return st;
+    const normalized = parseDoc(st);
+    if (Number.isInteger(st.lastColor) && st.lastColor >= 0 && st.lastColor < COLOR_COUNT) {
+      normalized.lastColor = st.lastColor;
+    }
+    return normalized;
   } catch { return null; }
 }
 
@@ -76,10 +76,13 @@ function load() {
    start/end accept epoch ms or any Date-parsable string. */
 
 function parseTime(v) {
-  if (typeof v === 'number' && Number.isFinite(v)) return Math.round(v);
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    const t = Math.round(v);
+    return Number.isFinite(new Date(t).getTime()) ? t : null;
+  }
   if (typeof v === 'string') {
     const t = Date.parse(v);
-    if (Number.isFinite(t)) return t;
+    if (Number.isFinite(t) && Number.isFinite(new Date(t).getTime())) return t;
   }
   return null;
 }
@@ -143,9 +146,13 @@ if (bootParams.has('d')) {
   try { sharedState = parseDoc(JSON.parse(b64urlDecode(bootParams.get('d')))); }
   catch { bootErr = true; }
 }
+if (embedMode && !sharedState) bootErr = true;
 
-let readOnly = !!sharedState || embedMode;
-let state = sharedState || load() || seed();
+const invalidEmbed = embedMode && !sharedState;
+let readOnly = !!sharedState || invalidEmbed;
+let state = invalidEmbed
+  ? { seq: 1, lastColor: 0, colorLabels: {}, tracks: [] }
+  : sharedState || load() || seed();
 
 let saveT = 0;
 function persist() {
@@ -157,7 +164,7 @@ function persist() {
 }
 addEventListener('pagehide', () => {
   if (readOnly) return;
-  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch { }
+  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch { /* storage unavailable */ }
 });
 
 function findRegion(id) {
@@ -171,14 +178,26 @@ function findRegion(id) {
 /* ========================= elements & view ========================= */
 
 const $ = id => document.getElementById(id);
-const axisEl = $('axis'), gridEl = $('grid'), rowsEl = $('rows'), legendEl = $('legend');
+const chartEl = $('chart'), axisEl = $('axis'), gridEl = $('grid'), rowsEl = $('rows'), legendEl = $('legend');
 const readoutEl = $('readout'), hintEl = $('hint'), tooltipEl = $('tooltip');
 const editorEl = $('editor'), edLabel = $('edLabel'), edStart = $('edStart'), edEnd = $('edEnd');
-const edSwatches = $('edSwatches');
+const edSwatches = $('edSwatches'), embedErrorEl = $('embedError');
 
 const view = { d0: 0, d1: 1, laneW: 1, pxPerMs: 1 };
 const x = t => (t - view.d0) * view.pxPerMs;
 const invT = px => view.d0 + px / view.pxPerMs;
+let embedReportRaf = 0;
+
+function scheduleEmbedSizeReport() {
+  if (!embedMode || embedReportRaf) return;
+  embedReportRaf = requestAnimationFrame(() => {
+    embedReportRaf = 0;
+    const target = invalidEmbed ? embedErrorEl : chartEl;
+    if (!target || target.hidden) return;
+    const height = Math.ceil(target.getBoundingClientRect().bottom + (invalidEmbed ? 16 : 0));
+    parent.postMessage({ type: 'timelines:resize', height }, '*');
+  });
+}
 
 function extent() {
   let a = Infinity, b = -Infinity;
@@ -197,7 +216,7 @@ function computeDomain() {
     return [+d, +d + 14 * DAY];
   }
   const pad = Math.max((e[1] - e[0]) * 0.04, 1);
-  return [e[0] - pad, e[1] + pad];
+  return [Math.max(-MAX_DATE_MS, e[0] - pad), Math.min(MAX_DATE_MS, e[1] + pad)];
 }
 
 /* ========================= time formatting ========================= */
@@ -292,7 +311,7 @@ function genTicks() {
 /* ========================= rendering ========================= */
 
 function renderAll() {
-  const side = window.innerWidth < 640 ? 104 : 172;
+  const side = innerWidth < 640 ? 104 : 172;
   document.documentElement.style.setProperty('--side', side + 'px');
   view.laneW = Math.max(50, axisEl.clientWidth);
   const [a, b] = computeDomain();
@@ -303,6 +322,7 @@ function renderAll() {
   renderTracks();
   renderReadout();
   renderHint();
+  scheduleEmbedSizeReport();
 }
 
 function renderAxis() {
@@ -334,7 +354,7 @@ function renderHint() {
     hintEl.textContent = 'Add a track to begin';
     hintEl.hidden = false;
   } else if (!extent()) {
-    hintEl.textContent = 'Click and drag across a track to create a region · right-click a region to edit';
+    hintEl.textContent = 'Drag across a track, or focus it and press Enter, to create a region';
     hintEl.hidden = false;
   } else {
     hintEl.hidden = true;
@@ -383,18 +403,40 @@ function renderLegend() {
   }
 }
 
+function regionAriaLabel(r) {
+  const ws = hasSeconds(r.start, r.end);
+  const label = r.label.trim() || 'Untitled region';
+  return `${label}, ${fmtExact(r.start, ws)} to ${fmtExact(r.end, ws)}. ${human(r.end - r.start)}.`;
+}
+
 function regionEl(r) {
   const el = document.createElement('div');
   el.className = 'region';
   el.dataset.id = r.id;
   el.dataset.color = r.color;
+  el.tabIndex = 0;
+  el.setAttribute('role', 'group');
+  el.setAttribute(
+    'aria-label',
+    regionAriaLabel(r) + (readOnly ? '' : ' Press Enter to edit or use the arrow keys to move.')
+  );
   el.style.setProperty('--rc', `var(--c${r.color})`);
   el.style.left = x(r.start) + 'px';
   el.style.width = Math.max(x(r.end) - x(r.start), 2) + 'px';
-  const hl = document.createElement('span'); hl.className = 'hL';
   const lab = document.createElement('span'); lab.className = 'r-label'; lab.textContent = r.label;
-  const hr = document.createElement('span'); hr.className = 'hR';
-  el.append(hl, lab, hr);
+  if (readOnly) {
+    el.append(lab);
+  } else {
+    const hl = document.createElement('button');
+    hl.type = 'button';
+    hl.className = 'hL';
+    hl.setAttribute('aria-label', 'Adjust region start with the arrow keys');
+    const hr = document.createElement('button');
+    hr.type = 'button';
+    hr.className = 'hR';
+    hr.setAttribute('aria-label', 'Adjust region end with the arrow keys');
+    el.append(hl, lab, hr);
+  }
   return el;
 }
 
@@ -418,7 +460,14 @@ function renderTracks() {
     if (readOnly) {
       li.readOnly = true;
     } else {
-      li.addEventListener('input', () => { t.label = li.value; persist(); });
+      li.addEventListener('input', () => {
+        t.label = li.value;
+        const lane = row.querySelector('.lane');
+        if (lane) {
+          lane.setAttribute('aria-label', `${t.label.trim() || 'Untitled track'} timeline. Press Enter to add a region.`);
+        }
+        persist();
+      });
       li.addEventListener('keydown', ev => { if (ev.key === 'Enter') li.blur(); });
     }
     side.append(li);
@@ -429,18 +478,18 @@ function renderTracks() {
       rm.title = 'Remove track';
       rm.setAttribute('aria-label', 'Remove track');
       rm.textContent = '×';
-      rm.addEventListener('click', () => {
-        state.tracks = state.tracks.filter(k => k !== t);
-        if (editing && !findRegion(editing)) closeEditor();
-        renderAll();
-        persist();
-      });
+      rm.addEventListener('click', () => requestTrackRemoval(t));
       side.append(rm);
     }
 
     const lane = document.createElement('div');
     lane.className = 'lane';
     lane.dataset.trackId = t.id;
+    if (!readOnly) {
+      lane.tabIndex = 0;
+      lane.setAttribute('role', 'group');
+      lane.setAttribute('aria-label', `${t.label.trim() || 'Untitled track'} timeline. Press Enter to add a region.`);
+    }
     for (const r of t.regions) lane.append(regionEl(r));
 
     row.append(side, lane);
@@ -595,7 +644,7 @@ rowsEl.addEventListener('pointerdown', e => {
 });
 
 function startDrag(e, captureEl, kind) {
-  try { captureEl.setPointerCapture(e.pointerId); } catch { }
+  try { captureEl.setPointerCapture(e.pointerId); } catch { /* capture unsupported */ }
   document.body.classList.add('dragging', 'drag-' + kind);
   hoverEl = null;
   clearEmphasis();
@@ -691,6 +740,88 @@ function endDrag() {
   persist();
 }
 
+/* Keyboard users can add a region from a focused lane, open the precise
+   editor with Enter, and move or resize by 10 px (1 px with Shift). */
+
+function keyboardTimeStep(e) {
+  const px = e.shiftKey ? 1 : 10;
+  return Math.max(1, Math.round(px / view.pxPerMs));
+}
+
+function createRegionFromKeyboard(lane) {
+  const track = state.tracks.find(t => t.id === lane.dataset.trackId);
+  if (!track) return;
+  const span = view.d1 - view.d0;
+  const start = Math.round(view.d0 + span * 0.4);
+  const end = Math.max(start + 1, Math.round(view.d0 + span * 0.6));
+  const region = {
+    id: 'r' + state.seq++,
+    start,
+    end,
+    label: '',
+    color: state.lastColor,
+  };
+  track.regions.push(region);
+  track.regions.sort((a, b) => a.start - b.start);
+  renderAll();
+  persist();
+  const el = rowsEl.querySelector(`.region[data-id="${region.id}"]`);
+  if (!el) return;
+  const rect = el.getBoundingClientRect();
+  openEditor(region.id, rect.left + rect.width / 2, rect.bottom);
+}
+
+rowsEl.addEventListener('keydown', e => {
+  if (readOnly) return;
+  const lane = e.target.closest('.lane');
+  if (!lane) return;
+
+  const regionElm = e.target.closest('.region');
+  if (!regionElm) {
+    if (e.target === lane && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      createRegionFromKeyboard(lane);
+    }
+    return;
+  }
+
+  const found = findRegion(regionElm.dataset.id);
+  if (!found) return;
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    const rect = regionElm.getBoundingClientRect();
+    openEditor(found.region.id, rect.left + rect.width / 2, rect.bottom);
+    return;
+  }
+  if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+
+  e.preventDefault();
+  const direction = e.key === 'ArrowLeft' ? -1 : 1;
+  const delta = direction * keyboardTimeStep(e);
+  const minDur = Math.max(1, Math.ceil(2 / view.pxPerMs));
+  const r = found.region;
+  const handle = e.target.closest('.hL, .hR');
+  let focusSelector = null;
+
+  if (handle?.classList.contains('hL')) {
+    r.start = clamp(r.start + delta, Math.ceil(view.d0), r.end - minDur);
+    focusSelector = '.hL';
+  } else if (handle?.classList.contains('hR')) {
+    r.end = clamp(r.end + delta, r.start + minDur, Math.floor(view.d1));
+    focusSelector = '.hR';
+  } else {
+    const dur = r.end - r.start;
+    r.start = clamp(r.start + delta, Math.ceil(view.d0), Math.floor(view.d1 - dur));
+    r.end = r.start + dur;
+  }
+
+  found.track.regions.sort((a, b) => a.start - b.start);
+  renderAll();
+  persist();
+  const next = rowsEl.querySelector(`.region[data-id="${r.id}"]`);
+  (focusSelector ? next?.querySelector(focusSelector) : next)?.focus();
+});
+
 /* ========================= region editor ========================= */
 
 let editing = null;
@@ -775,6 +906,7 @@ edLabel.addEventListener('input', () => {
   const el = rowsEl.querySelector(`.region[data-id="${editing}"]`);
   if (el) {
     el.querySelector('.r-label').textContent = f.region.label;
+    el.setAttribute('aria-label', regionAriaLabel(f.region) + ' Press Enter to edit or use the arrow keys to move.');
     checkFit(el);
   }
   persist();
@@ -869,9 +1001,16 @@ fileImport.addEventListener('change', async () => {
   if (!f) return;
   try {
     const st = parseDoc(JSON.parse(await f.text()));
+    const previousState = state;
     closeEditor();
     state = st;
-    renderAll();
+    try {
+      renderAll();
+    } catch (err) {
+      state = previousState;
+      renderAll();
+      throw err;
+    }
     persist();
     toast('Timeline imported');
   } catch {
@@ -887,9 +1026,12 @@ function shareUrl(embed) {
 function embedSnippet() {
   const used = new Set();
   for (const t of state.tracks) for (const r of t.regions) used.add(r.color);
-  const hasLegend = [...used].some(s => state.colorLabels[s]);
-  const h = 46 + Math.max(state.tracks.length * 52, 56) + (hasLegend ? 46 : 0) + 4;
-  return `<iframe src="${shareUrl(true)}" style="width:100%;height:${h}px;border:1px solid #d0d0ca;border-radius:10px" loading="lazy" title="Timeline"></iframe>`;
+  const legendCount = [...used].filter(s => state.colorLabels[s]).length;
+  const fallbackLegendH = legendCount ? 16 + legendCount * 30 + (legendCount - 1) * 8 : 0;
+  const h = 46 + Math.max(state.tracks.length * 52, 56) + fallbackLegendH + 4;
+  const src = shareUrl(true);
+  return `<iframe src="${esc(src)}" style="width:100%;height:${h}px;border:1px solid #d0d0ca;border-radius:10px" loading="lazy" title="Timeline"></iframe>
+<script>(function(s){var f=s.previousElementSibling,o=new URL(f.src,location.href).origin;addEventListener("message",function(e){var d=e.data;if(e.source===f.contentWindow&&e.origin===o&&d&&d.type==="timelines:resize"&&Number.isFinite(d.height)){f.style.height=Math.max(1,Math.min(20000,Math.ceil(d.height)))+"px";}});})(document.currentScript);</script>`;
 }
 
 function openShare() {
@@ -908,11 +1050,11 @@ btnShare.addEventListener('click', () => { shareEl.hidden ? openShare() : closeS
 
 async function copyText(text, btn, src) {
   let ok = false;
-  try { await navigator.clipboard.writeText(text); ok = true; } catch { }
+  try { await navigator.clipboard.writeText(text); ok = true; } catch { /* use selection fallback */ }
   if (!ok && src) {
     src.focus();
     src.select();
-    try { ok = document.execCommand('copy'); } catch { }
+    try { ok = document.execCommand('copy'); } catch { /* copy remains unsuccessful */ }
   }
   const old = btn.textContent;
   btn.textContent = ok ? 'Copied' : 'Copy failed';
@@ -922,6 +1064,39 @@ async function copyText(text, btn, src) {
 
 $('shCopyLink').addEventListener('click', e => copyText(shLink.value, e.currentTarget, shLink));
 $('shCopyEmbed').addEventListener('click', e => copyText(shEmbed.value, e.currentTarget, shEmbed));
+
+/* track removal */
+
+const confirmRemoveEl = $('confirmRemove');
+const cfRemoveText = $('cfRemoveText');
+let pendingTrackRemoval = null;
+
+function removeTrack(track) {
+  state.tracks = state.tracks.filter(t => t !== track);
+  if (editing && !findRegion(editing)) closeEditor();
+  renderAll();
+  persist();
+}
+
+function requestTrackRemoval(track) {
+  if (track.regions.length === 0) {
+    removeTrack(track);
+    return;
+  }
+  pendingTrackRemoval = track;
+  const count = track.regions.length;
+  cfRemoveText.textContent =
+    `This track contains ${count} ${count === 1 ? 'region' : 'regions'}. Removing it can’t be undone.`;
+  confirmRemoveEl.showModal();
+}
+
+$('cfRemoveCancel').addEventListener('click', () => confirmRemoveEl.close());
+$('cfRemoveConfirm').addEventListener('click', () => {
+  const track = pendingTrackRemoval;
+  confirmRemoveEl.close();
+  if (track && state.tracks.includes(track)) removeTrack(track);
+});
+confirmRemoveEl.addEventListener('close', () => { pendingTrackRemoval = null; });
 
 /* clear */
 
@@ -987,8 +1162,16 @@ addEventListener('hashchange', () => location.reload());
 
 document.body.classList.toggle('readonly', readOnly);
 document.body.classList.toggle('embed', embedMode);
+document.body.classList.toggle('embed-invalid', invalidEmbed);
 bannerEl.hidden = !(sharedState && !embedMode);
-if (bootErr) toast('Couldn’t read the shared timeline link — showing your local timeline');
+embedErrorEl.hidden = !invalidEmbed;
+if (bootErr && !invalidEmbed) toast('Couldn’t read the shared timeline link — showing your local timeline');
 
 buildSwatches();
 renderAll();
+
+if (embedMode && 'ResizeObserver' in window) {
+  const embedObserver = new ResizeObserver(scheduleEmbedSizeReport);
+  embedObserver.observe(invalidEmbed ? embedErrorEl : legendEl);
+  if (!invalidEmbed) embedObserver.observe(chartEl);
+}
