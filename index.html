@@ -15,8 +15,14 @@
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13V9"/><path d="M8 13V3"/><path d="M13 13V6"/></g></svg>
     <span>timelines</span>
   </div>
+  <div class="modes" id="modes" role="radiogroup" aria-label="Chart type">
+    <button type="button" class="mode-btn" data-mode="timeline" role="radio" aria-checked="true" tabindex="0">Timeline</button>
+    <button type="button" class="mode-btn" data-mode="spectrum" role="radio" aria-checked="false" tabindex="-1">Spectrum</button>
+    <button type="button" class="mode-btn" data-mode="field" role="radio" aria-checked="false" tabindex="-1">Field</button>
+  </div>
   <div class="readout" id="readout"></div>
-  <nav class="toolbar" aria-label="Timeline actions">
+  <nav class="toolbar" aria-label="Chart actions">
+    <button type="button" class="btn tb-btn" id="btnGrid" aria-pressed="true" hidden>Grid</button>
     <button type="button" class="btn tb-btn" id="btnClear">Clear</button>
     <button type="button" class="btn tb-btn" id="btnImport">Import</button>
     <button type="button" class="btn tb-btn" id="btnExport">Export</button>
@@ -25,9 +31,9 @@
 </header>
 
 <div class="banner" id="banner" hidden>
-  <span class="bn-text">Viewing a shared timeline — read-only</span>
+  <span class="bn-text">Viewing a shared chart — read-only</span>
   <button type="button" class="btn" id="bnCopy">Make an editable copy</button>
-  <button type="button" class="btn" id="bnMine">Open my timeline</button>
+  <button type="button" class="btn" id="bnMine">Open my chart</button>
 </div>
 
 <section class="legend" id="legend" hidden aria-label="Color legend"></section>
@@ -51,6 +57,39 @@
   </div>
 </main>
 
+<main class="plot" id="plot" hidden>
+  <div class="pl-inner">
+    <div class="pl-axes" id="plAxes">
+      <div class="axchip" data-axis="x">
+        <button type="button" class="ax-ramp" data-axis="x" title="Axis colors" aria-label="Horizontal axis colors"></button>
+        <input class="ax-label" data-axis="x" type="text" placeholder="Horizontal axis" aria-label="Horizontal axis label" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="axchip" data-axis="y">
+        <button type="button" class="ax-ramp" data-axis="y" title="Axis colors" aria-label="Vertical axis colors"></button>
+        <input class="ax-label" data-axis="y" type="text" placeholder="Vertical axis" aria-label="Vertical axis label" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="pl-wrap">
+      <div class="pl-y">
+        <input class="pole" data-axis="y" data-end="hi" type="text" placeholder="High" aria-label="Vertical axis high end" autocomplete="off" spellcheck="false">
+        <input class="pole" data-axis="y" data-end="lo" type="text" placeholder="Low" aria-label="Vertical axis low end" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="field" id="field">
+        <div class="pl-grid" aria-hidden="true"></div>
+        <div class="pl-rail rx" aria-hidden="true"></div>
+        <div class="pl-rail ry" aria-hidden="true"></div>
+        <div class="pl-ramp" aria-hidden="true"></div>
+        <div class="points" id="points"></div>
+        <div class="pl-hint" id="plHint" hidden></div>
+      </div>
+      <div class="pl-x">
+        <input class="pole lo" data-axis="x" data-end="lo" type="text" placeholder="Low" aria-label="Horizontal axis low end" autocomplete="off" spellcheck="false">
+        <input class="pole hi" data-axis="x" data-end="hi" type="text" placeholder="High" aria-label="Horizontal axis high end" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+  </div>
+</main>
+
 <div class="tooltip" id="tooltip" hidden></div>
 
 <div class="editor" id="editor" role="dialog" aria-label="Edit region" hidden>
@@ -64,15 +103,31 @@
   </div>
 </div>
 
+<div class="editor" id="ptEditor" role="dialog" aria-label="Edit point" hidden>
+  <input id="ptLabel" class="ed-label" type="text" placeholder="Point label" autocomplete="off" spellcheck="false">
+  <div class="swatches" id="ptSwatches" role="group" aria-label="Point color"></div>
+  <label class="ed-field"><span>X</span><input id="ptX" type="number" min="0" max="100" step="0.1"><span class="ed-unit">%</span></label>
+  <label class="ed-field" id="ptYField"><span>Y</span><input id="ptY" type="number" min="0" max="100" step="0.1"><span class="ed-unit">%</span></label>
+  <div class="ed-foot">
+    <button type="button" class="btn btn-danger" id="ptDelete">Delete</button>
+    <button type="button" class="btn" id="ptDone">Done</button>
+  </div>
+</div>
+
+<div class="editor axpop" id="axPop" role="dialog" aria-label="Axis colors" hidden>
+  <div class="ax-grp"><span class="ax-cap">Start</span><div class="swatches" id="axFrom" role="group" aria-label="Axis start color"></div></div>
+  <div class="ax-grp"><span class="ax-cap">End</span><div class="swatches" id="axTo" role="group" aria-label="Axis end color"></div></div>
+</div>
+
 <div class="share" id="share" hidden>
-  <div class="sh-title">Share timeline</div>
+  <div class="sh-title">Share chart</div>
   <label class="sh-field"><span>Link</span>
     <div class="sh-row"><input id="shLink" type="text" readonly spellcheck="false"><button type="button" class="btn" id="shCopyLink">Copy</button></div>
   </label>
   <label class="sh-field"><span>Embed code</span>
     <div class="sh-row"><textarea id="shEmbed" rows="4" readonly spellcheck="false"></textarea><button type="button" class="btn" id="shCopyEmbed">Copy</button></div>
   </label>
-  <p class="sh-note">The link carries the entire timeline in its URL — nothing is uploaded. Copy it again after making changes.</p>
+  <p class="sh-note">The link carries the entire chart in its URL — nothing is uploaded. Copy it again after making changes.</p>
 </div>
 
 <dialog class="confirm" id="confirmClear" aria-labelledby="cfClearTitle" aria-describedby="cfClearText">
@@ -80,7 +135,7 @@
   <p class="cf-text" id="cfClearText">All tracks and regions will be removed and the timeline will reset to a blank state. This can’t be undone.</p>
   <div class="cf-foot">
     <button type="button" class="btn" id="cfCancel">Cancel</button>
-    <button type="button" class="btn btn-danger" id="cfConfirm">Clear timeline</button>
+    <button type="button" class="btn btn-danger" id="cfConfirm">Clear</button>
   </div>
 </dialog>
 
