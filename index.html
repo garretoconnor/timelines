@@ -32,6 +32,10 @@
 
 <section class="legend" id="legend" hidden aria-label="Color legend"></section>
 
+<div class="embed-error" id="embedError" role="alert" hidden>
+  This timeline embed is missing or invalid.
+</div>
+
 <main class="chart" id="chart">
   <div class="axis-row">
     <div class="corner"></div>
@@ -49,9 +53,9 @@
 
 <div class="tooltip" id="tooltip" hidden></div>
 
-<div class="editor" id="editor" hidden>
+<div class="editor" id="editor" role="dialog" aria-label="Edit region" hidden>
   <input id="edLabel" class="ed-label" type="text" placeholder="Region label" autocomplete="off" spellcheck="false">
-  <div class="swatches" id="edSwatches" aria-label="Region color"></div>
+  <div class="swatches" id="edSwatches" role="group" aria-label="Region color"></div>
   <label class="ed-field"><span>Start</span><input id="edStart" type="datetime-local" step="1"></label>
   <label class="ed-field"><span>End</span><input id="edEnd" type="datetime-local" step="1"></label>
   <div class="ed-foot">
@@ -71,12 +75,21 @@
   <p class="sh-note">The link carries the entire timeline in its URL — nothing is uploaded. Copy it again after making changes.</p>
 </div>
 
-<dialog class="confirm" id="confirmClear">
-  <div class="cf-title">Clear timeline?</div>
-  <p class="cf-text">All tracks and regions will be removed and the timeline will reset to a blank state. This can’t be undone.</p>
+<dialog class="confirm" id="confirmClear" aria-labelledby="cfClearTitle" aria-describedby="cfClearText">
+  <div class="cf-title" id="cfClearTitle">Clear timeline?</div>
+  <p class="cf-text" id="cfClearText">All tracks and regions will be removed and the timeline will reset to a blank state. This can’t be undone.</p>
   <div class="cf-foot">
     <button type="button" class="btn" id="cfCancel">Cancel</button>
     <button type="button" class="btn btn-danger" id="cfConfirm">Clear timeline</button>
+  </div>
+</dialog>
+
+<dialog class="confirm" id="confirmRemove" aria-labelledby="cfRemoveTitle" aria-describedby="cfRemoveText">
+  <div class="cf-title" id="cfRemoveTitle">Remove track?</div>
+  <p class="cf-text" id="cfRemoveText"></p>
+  <div class="cf-foot">
+    <button type="button" class="btn" id="cfRemoveCancel">Cancel</button>
+    <button type="button" class="btn btn-danger" id="cfRemoveConfirm">Remove track</button>
   </div>
 </dialog>
 
