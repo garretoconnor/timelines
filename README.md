@@ -13,7 +13,7 @@ A set of horizontal tracks with time regions on them.
 * color-code blocks
 * label blocks, rows, or colors
 
-## Spectrum and Field
+## Spectrum and Grid
 
 Plot points on a 1D spectrum or a 2D field — a positioning chart for anything
 that lives between two poles.
@@ -28,6 +28,14 @@ that lives between two poles.
 * name each axis and both of its ends, and pick the two colors its ramp runs
   between
 * toggle the grid on and off
+
+## Images
+
+Upload one or more images to build a rectangular, masonry-style gallery below
+the active chart. Each image can be associated with a timeline block or with a
+point shared by the spectrum and grid. Attachment badges on the chart make
+those relationships visible. Images and their associations are included in
+saved browser data, JSON exports, shared links, and embeds.
 
 ## Everywhere
 

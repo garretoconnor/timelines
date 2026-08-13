@@ -13,6 +13,8 @@ const MODES = ['timeline', 'spectrum', 'field'];
 const PLOT_SNAP = 0.05;   // grid step used by shift-snapping
 const FINE_DRAG = 0.18;   // alt/option drag speed
 const KEY_STEP = 0.01, KEY_STEP_FINE = 0.002;
+const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_EDGE = 1800;
 
 const S = 1000, MINU = 60 * S, HR = 60 * MINU, DAY = 24 * HR;
 const MON = 30.4375 * DAY, YR = 365.25 * DAY;
@@ -83,7 +85,7 @@ function seedTracks(st) {
 }
 
 function seed() {
-  const st = { seq: 1, lastColor: 0, mode: 'timeline', colorLabels: {}, tracks: [], plot: seedPlot() };
+  const st = { seq: 1, lastColor: 0, mode: 'timeline', colorLabels: {}, tracks: [], plot: seedPlot(), images: [] };
   seedTracks(st);
   return st;
 }
@@ -99,9 +101,11 @@ function load() {
   } catch { return null; }
 }
 
-/* Portable document format (v2) — used by JSON export/import and share links.
+/* Portable document format (v2.1) — used by JSON export/import and share links.
    Region start/end accept epoch ms or any Date-parsable string; plot points use
-   normalized 0–1 coordinates. v1 documents (tracks only) still load. */
+   normalized 0–1 coordinates. Images are embedded as data URLs and refer to
+   entities by document position, so runtime ids never leak into the format.
+   v1 and v2 documents still load. */
 
 function parseTime(v) {
   if (typeof v === 'number' && Number.isFinite(v)) {
@@ -116,7 +120,7 @@ function parseTime(v) {
 }
 
 function serializeDoc(iso) {
-  const doc = { app: 'timelines', version: 2, mode: state.mode, colorLabels: {}, tracks: [], plot: serializePlot() };
+  const doc = { app: 'timelines', version: 2.1, mode: state.mode, colorLabels: {}, tracks: [], plot: serializePlot(), images: [] };
   for (const [k, v] of Object.entries(state.colorLabels)) if (v) doc.colorLabels[k] = v;
   for (const t of state.tracks) {
     doc.tracks.push({
@@ -129,6 +133,7 @@ function serializeDoc(iso) {
       })),
     });
   }
+  doc.images = serializeImages();
   return doc;
 }
 
@@ -145,6 +150,24 @@ function serializePlot() {
     out.points.push(point);
   }
   return out;
+}
+
+function serializeImages() {
+  return state.images.map(img => {
+    const out = { name: img.name, src: img.src };
+    if (img.width) out.width = img.width;
+    if (img.height) out.height = img.height;
+    if (img.target?.kind === 'region') {
+      for (let ti = 0; ti < state.tracks.length; ti++) {
+        const ri = state.tracks[ti].regions.findIndex(r => r.id === img.target.id);
+        if (ri >= 0) out.association = { type: 'region', track: ti, region: ri };
+      }
+    } else if (img.target?.kind === 'point') {
+      const pi = state.plot.points.findIndex(p => p.id === img.target.id);
+      if (pi >= 0) out.association = { type: 'point', point: pi };
+    }
+    return out;
+  });
 }
 
 function parseSlot(v, fallback) {
@@ -181,10 +204,47 @@ function parsePlot(src, st) {
   return plot;
 }
 
+function validImageSource(v) {
+  return typeof v === 'string' && /^data:image\/[a-z0-9.+-]+(?:;[^,]*)?;base64,/i.test(v);
+}
+
+function parseImages(src, st) {
+  const images = [];
+  for (const item of Array.isArray(src) ? src : []) {
+    if (!item || typeof item !== 'object' || !validImageSource(item.src)) continue;
+    let target = null;
+    const a = item.association;
+    if (a?.type === 'region' && Number.isInteger(a.track) && Number.isInteger(a.region)) {
+      const region = st.tracks[a.track]?.regions[a.region];
+      if (region) target = { kind: 'region', id: region.id };
+    } else if (a?.type === 'point' && Number.isInteger(a.point)) {
+      const point = st.plot.points[a.point];
+      if (point) target = { kind: 'point', id: point.id };
+    } else if (item.target?.kind === 'region' && findRegionInState(st, item.target.id)) {
+      target = { kind: 'region', id: item.target.id };
+    } else if (item.target?.kind === 'point' && st.plot.points.some(p => p.id === item.target.id)) {
+      target = { kind: 'point', id: item.target.id };
+    }
+    images.push({
+      id: 'i' + st.seq++,
+      name: typeof item.name === 'string' && item.name.trim() ? item.name.trim().slice(0, 240) : 'Untitled image',
+      src: item.src,
+      width: Number.isInteger(item.width) && item.width > 0 ? item.width : 0,
+      height: Number.isInteger(item.height) && item.height > 0 ? item.height : 0,
+      target,
+    });
+  }
+  return images;
+}
+
+function findRegionInState(st, id) {
+  return st.tracks.some(t => t.regions.some(r => r.id === id));
+}
+
 function parseDoc(doc) {
   if (!doc || typeof doc !== 'object') throw new Error('not a timeline document');
   if (!Array.isArray(doc.tracks) && !doc.plot) throw new Error('not a timeline document');
-  const st = { seq: 1, lastColor: 0, mode: 'timeline', colorLabels: {}, tracks: [], plot: null };
+  const st = { seq: 1, lastColor: 0, mode: 'timeline', colorLabels: {}, tracks: [], plot: null, images: [] };
   if (MODES.includes(doc.mode)) st.mode = doc.mode;
   if (doc.colorLabels && typeof doc.colorLabels === 'object') {
     for (const [k, v] of Object.entries(doc.colorLabels)) {
@@ -209,10 +269,11 @@ function parseDoc(doc) {
         color: Number.isInteger(r.color) && r.color >= 0 && r.color < COLOR_COUNT ? r.color : 0,
       });
     }
-    track.regions.sort((a, b) => a.start - b.start);
     st.tracks.push(track);
   }
   st.plot = parsePlot(doc.plot, st);
+  st.images = parseImages(doc.images, st);
+  for (const track of st.tracks) track.regions.sort((a, b) => a.start - b.start);
   return st;
 }
 
@@ -231,20 +292,28 @@ if (embedMode && !sharedState) bootErr = true;
 const invalidEmbed = embedMode && !sharedState;
 let readOnly = !!sharedState || invalidEmbed;
 let state = invalidEmbed
-  ? { seq: 1, lastColor: 0, mode: 'timeline', colorLabels: {}, tracks: [], plot: seedPlot() }
+  ? { seq: 1, lastColor: 0, mode: 'timeline', colorLabels: {}, tracks: [], plot: seedPlot(), images: [] }
   : sharedState || load() || seed();
 
 let saveT = 0;
+function persistNow() {
+  if (readOnly) return false;
+  clearTimeout(saveT);
+  try {
+    const doc = serializeDoc(false);
+    doc.lastColor = state.lastColor;
+    localStorage.setItem(LS_KEY, JSON.stringify(doc));
+    return true;
+  } catch { return false; }
+}
+
 function persist() {
   if (readOnly) return;
   clearTimeout(saveT);
-  saveT = setTimeout(() => {
-    try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch { /* storage full or blocked */ }
-  }, 150);
+  saveT = setTimeout(persistNow, 150);
 }
 addEventListener('pagehide', () => {
-  if (readOnly) return;
-  try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch { /* storage unavailable */ }
+  persistNow();
 });
 
 function findRegion(id) {
@@ -257,6 +326,17 @@ function findRegion(id) {
 
 function findPoint(id) {
   return state.plot.points.find(p => p.id === id) || null;
+}
+
+function attachmentCount(kind, id) {
+  return state.images.reduce((n, img) => n + (img.target?.kind === kind && img.target.id === id ? 1 : 0), 0);
+}
+
+function detachAssociations(kind, ids) {
+  const gone = ids instanceof Set ? ids : new Set(ids);
+  for (const img of state.images) {
+    if (img.target?.kind === kind && gone.has(img.target.id)) img.target = null;
+  }
 }
 
 const isPlot = () => state.mode !== 'timeline';
@@ -276,6 +356,8 @@ const chartEl = $('chart'), axisEl = $('axis'), gridEl = $('grid'), rowsEl = $('
 const readoutEl = $('readout'), hintEl = $('hint'), tooltipEl = $('tooltip');
 const editorEl = $('editor'), edLabel = $('edLabel'), edStart = $('edStart'), edEnd = $('edEnd');
 const edSwatches = $('edSwatches'), embedErrorEl = $('embedError');
+const galleryEl = $('gallery'), imageGridEl = $('imageGrid'), galleryEmptyEl = $('galleryEmpty');
+const gallerySummaryEl = $('gallerySummary'), fileImages = $('fileImages');
 
 const view = { d0: 0, d1: 1, laneW: 1, pxPerMs: 1 };
 const x = t => (t - view.d0) * view.pxPerMs;
@@ -286,7 +368,8 @@ function scheduleEmbedSizeReport() {
   if (!embedMode || embedReportRaf) return;
   embedReportRaf = requestAnimationFrame(() => {
     embedReportRaf = 0;
-    const target = invalidEmbed ? embedErrorEl : isPlot() ? plotEl : chartEl;
+    const chartTarget = invalidEmbed ? embedErrorEl : isPlot() ? plotEl : chartEl;
+    const target = !invalidEmbed && !galleryEl.hidden ? galleryEl : chartTarget;
     if (!target || target.hidden) return;
     const height = Math.ceil(target.getBoundingClientRect().bottom + (invalidEmbed ? 16 : 0));
     parent.postMessage({ type: 'timelines:resize', height }, '*');
@@ -409,6 +492,7 @@ function renderAll() {
   renderLegend();
   renderReadout();
   renderHint();
+  renderGallery();
   scheduleEmbedSizeReport();
 }
 
@@ -531,6 +615,14 @@ function regionEl(r) {
   el.style.left = x(r.start) + 'px';
   el.style.width = Math.max(x(r.end) - x(r.start), 2) + 'px';
   const lab = document.createElement('span'); lab.className = 'r-label'; lab.textContent = r.label;
+  const imageCount = attachmentCount('region', r.id);
+  if (imageCount) {
+    const badge = document.createElement('span');
+    badge.className = 'image-count';
+    badge.textContent = imageCount;
+    badge.title = `${imageCount} associated image${imageCount === 1 ? '' : 's'}`;
+    el.append(badge);
+  }
   if (readOnly) {
     el.append(lab);
   } else {
@@ -1035,6 +1127,7 @@ edEnd.addEventListener('change', onTimeChange);
 $('edDelete').addEventListener('click', () => {
   const f = editing && findRegion(editing);
   if (!f) return;
+  detachAssociations('region', [f.region.id]);
   f.track.regions.splice(f.index, 1);
   closeEditor();
   renderAll();
@@ -1073,6 +1166,210 @@ document.addEventListener('keydown', e => {
     clearEmphasis();
     hideTooltip();
   }
+});
+
+/* ========================= image gallery ========================= */
+
+function targetLabel(target) {
+  if (!target) return 'Not associated';
+  if (target.kind === 'region') {
+    const found = findRegion(target.id);
+    if (!found) return 'Not associated';
+    const track = found.track.label.trim() || 'Untitled track';
+    const region = found.region.label.trim() || 'Untitled block';
+    return `${track} / ${region}`;
+  }
+  const point = findPoint(target.id);
+  if (!point) return 'Not associated';
+  const label = point.label.trim() || 'Untitled point';
+  return `${label} (${pct(point.x)}, ${pct(point.y)})`;
+}
+
+function appendAssociationOptions(select, selected) {
+  const none = document.createElement('option');
+  none.value = '';
+  none.textContent = 'Not associated';
+  select.append(none);
+
+  const regions = document.createElement('optgroup');
+  regions.label = 'Timeline blocks';
+  for (const track of state.tracks) {
+    for (const region of track.regions) {
+      const option = document.createElement('option');
+      option.value = `region:${region.id}`;
+      option.textContent = `${track.label.trim() || 'Untitled track'} / ${region.label.trim() || 'Untitled block'}`;
+      regions.append(option);
+    }
+  }
+  if (regions.children.length) select.append(regions);
+
+  const points = document.createElement('optgroup');
+  points.label = 'Spectrum and grid points';
+  for (const point of state.plot.points) {
+    const option = document.createElement('option');
+    option.value = `point:${point.id}`;
+    option.textContent = `${point.label.trim() || 'Untitled point'} (${pct(point.x)}, ${pct(point.y)})`;
+    points.append(option);
+  }
+  if (points.children.length) select.append(points);
+  select.value = selected ? `${selected.kind}:${selected.id}` : '';
+}
+
+function clearAssociationHighlight() {
+  document.querySelectorAll('.association-hot').forEach(el => el.classList.remove('association-hot'));
+}
+
+function showAssociationHighlight(target) {
+  clearAssociationHighlight();
+  if (!target) return;
+  const host = target.kind === 'region' && !isPlot() ? rowsEl
+    : target.kind === 'point' && isPlot() ? pointsEl : null;
+  host?.querySelector(`[data-id="${CSS.escape(target.id)}"]`)?.classList.add('association-hot');
+}
+
+function renderGallery() {
+  clearAssociationHighlight();
+  const count = state.images.length;
+  galleryEl.hidden = invalidEmbed || (readOnly && count === 0);
+  if (galleryEl.hidden) return;
+  gallerySummaryEl.textContent = count
+    ? `${count} image${count === 1 ? '' : 's'} · associate each with a timeline block, spectrum point, or grid point.`
+    : 'Upload images and associate them with a block or point.';
+  galleryEmptyEl.hidden = readOnly || count > 0;
+  imageGridEl.hidden = count === 0;
+  imageGridEl.innerHTML = '';
+
+  for (const item of state.images) {
+    const card = document.createElement('article');
+    card.className = 'image-card';
+    card.dataset.id = item.id;
+    card.setAttribute('role', 'listitem');
+    const image = document.createElement('img');
+    image.src = item.src;
+    image.alt = item.name;
+    image.loading = 'lazy';
+    image.addEventListener('load', scheduleEmbedSizeReport, { once: true });
+    if (item.width && item.height) {
+      image.width = item.width;
+      image.height = item.height;
+    }
+
+    const meta = document.createElement('div');
+    meta.className = 'image-meta';
+    const name = document.createElement('div');
+    name.className = 'image-name';
+    name.textContent = item.name;
+    name.title = item.name;
+    meta.append(name);
+
+    if (readOnly) {
+      if (item.target) {
+        const association = document.createElement('div');
+        association.className = 'image-association';
+        association.textContent = targetLabel(item.target);
+        meta.append(association);
+      }
+    } else {
+      const actions = document.createElement('div');
+      actions.className = 'image-actions';
+      const select = document.createElement('select');
+      select.className = 'image-target';
+      select.setAttribute('aria-label', `Associate ${item.name} with a chart item`);
+      appendAssociationOptions(select, item.target);
+      select.addEventListener('change', () => {
+        if (!select.value) item.target = null;
+        else {
+          const [kind, id] = select.value.split(':');
+          item.target = { kind, id };
+        }
+        renderAll();
+        persist();
+      });
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'btn image-remove';
+      remove.textContent = 'Remove';
+      remove.setAttribute('aria-label', `Remove ${item.name}`);
+      remove.addEventListener('click', () => {
+        state.images = state.images.filter(img => img.id !== item.id);
+        renderAll();
+        persist();
+      });
+      actions.append(select, remove);
+      meta.append(actions);
+    }
+    card.append(image, meta);
+    card.addEventListener('pointerenter', () => showAssociationHighlight(item.target));
+    card.addEventListener('pointerleave', clearAssociationHighlight);
+    card.addEventListener('focusin', () => showAssociationHighlight(item.target));
+    card.addEventListener('focusout', e => { if (!card.contains(e.relatedTarget)) clearAssociationHighlight(); });
+    imageGridEl.append(card);
+  }
+}
+
+function readAsDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error || new Error('Could not read image'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function decodeImage(src) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error('Unsupported image'));
+    image.src = src;
+  });
+}
+
+async function prepareImage(file) {
+  if (!file.type.startsWith('image/') || file.size > MAX_IMAGE_BYTES) throw new Error('Unsupported image');
+  let src = await readAsDataUrl(file);
+  const decoded = await decodeImage(src);
+  let width = decoded.naturalWidth, height = decoded.naturalHeight;
+  if (!width || !height) throw new Error('Unsupported image');
+
+  const shouldOptimize = file.type !== 'image/gif' && (Math.max(width, height) > MAX_IMAGE_EDGE || file.size > 1200 * 1024);
+  if (shouldOptimize) {
+    const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(width, height));
+    width = Math.max(1, Math.round(width * scale));
+    height = Math.max(1, Math.round(height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Could not optimize image');
+    context.drawImage(decoded, 0, 0, width, height);
+    src = canvas.toDataURL('image/webp', 0.86);
+  }
+  return { id: 'i' + state.seq++, name: file.name || 'Untitled image', src, width, height, target: null };
+}
+
+function chooseImages() {
+  if (!readOnly) fileImages.click();
+}
+
+$('btnImages').addEventListener('click', chooseImages);
+$('galleryAdd').addEventListener('click', chooseImages);
+galleryEmptyEl.addEventListener('click', chooseImages);
+
+fileImages.addEventListener('change', async () => {
+  const files = [...fileImages.files];
+  fileImages.value = '';
+  if (!files.length) return;
+  const settled = await Promise.allSettled(files.map(prepareImage));
+  const added = settled.filter(result => result.status === 'fulfilled').map(result => result.value);
+  state.images.push(...added);
+  renderAll();
+  const saved = persistNow();
+  const rejected = settled.length - added.length;
+  if (!saved && added.length) toast('Images added, but browser storage is full — export to keep them');
+  else if (added.length && rejected) toast(`${added.length} added · ${rejected} couldn’t be read`);
+  else if (added.length) toast(`${added.length} image${added.length === 1 ? '' : 's'} added`);
+  else toast('Couldn’t add those images');
 });
 
 /* ========================= export / import / share ========================= */
@@ -1137,8 +1434,9 @@ function shareUrl(embed) {
 function embedSnippet() {
   const legendCount = [...usedColors()].filter(s => state.colorLabels[s]).length;
   const fallbackLegendH = legendCount ? 16 + legendCount * 30 + (legendCount - 1) * 8 : 0;
+  const fallbackGalleryH = state.images.length ? 92 + Math.ceil(state.images.length / 3) * 230 : 0;
   /* A rough first paint only — the embed reports its real height by postMessage. */
-  const h = fallbackLegendH + (isPlot()
+  const h = fallbackLegendH + fallbackGalleryH + (isPlot()
     ? 22 + 34 + (is1D() ? 168 : 480) + 34 + 22
     : 46 + Math.max(state.tracks.length * 52, 56) + 4);
   const src = shareUrl(true);
@@ -1184,6 +1482,7 @@ const cfRemoveText = $('cfRemoveText');
 let pendingTrackRemoval = null;
 
 function removeTrack(track) {
+  detachAssociations('region', new Set(track.regions.map(r => r.id)));
   state.tracks = state.tracks.filter(t => t !== track);
   if (editing && !findRegion(editing)) closeEditor();
   renderAll();
@@ -1223,8 +1522,8 @@ $('btnClear').addEventListener('click', () => {
   closeShare();
   $('cfClearTitle').textContent = isPlot() ? 'Clear chart?' : 'Clear timeline?';
   $('cfClearText').textContent = isPlot()
-    ? 'All points and axis labels will be removed and the chart will reset to a blank state. This can’t be undone.'
-    : 'All tracks and regions will be removed and the timeline will reset to a blank state. This can’t be undone.';
+    ? 'All points and axis labels will be removed. Associated images will stay in the gallery without an association. This can’t be undone.'
+    : 'All tracks and regions will be removed. Associated images will stay in the gallery without an association. This can’t be undone.';
   confirmClearEl.showModal();
 });
 
@@ -1234,7 +1533,13 @@ $('cfConfirm').addEventListener('click', () => {
   confirmClearEl.close();
   closeEditor();
   closePointEditor();
-  if (isPlot()) state.plot = seedPlot(); else seedTracks(state);
+  if (isPlot()) {
+    detachAssociations('point', new Set(state.plot.points.map(p => p.id)));
+    state.plot = seedPlot();
+  } else {
+    detachAssociations('region', new Set(state.tracks.flatMap(t => t.regions.map(r => r.id))));
+    seedTracks(state);
+  }
   renderAll();
   persist();
   toast(isPlot() ? 'Chart cleared' : 'Timeline cleared');
@@ -1322,7 +1627,7 @@ function renderPlot() {
   } else {
     fieldEl.tabIndex = 0;
     fieldEl.setAttribute('role', 'group');
-    fieldEl.setAttribute('aria-label', `${is1D() ? 'Spectrum' : 'Field'} plot. Press Enter to place a point.`);
+    fieldEl.setAttribute('aria-label', `${is1D() ? 'Spectrum' : 'Grid'} plot. Press Enter to place a point.`);
   }
   renderPoints();
 }
@@ -1384,6 +1689,14 @@ function pointEl(p, placement) {
   lab.className = 'pt-label';
   lab.textContent = p.label;
   el.append(dot, lab);
+  const imageCount = attachmentCount('point', p.id);
+  if (imageCount) {
+    const badge = document.createElement('span');
+    badge.className = 'image-count';
+    badge.textContent = imageCount;
+    badge.title = `${imageCount} associated image${imageCount === 1 ? '' : 's'}`;
+    el.append(badge);
+  }
   return el;
 }
 
@@ -1402,6 +1715,7 @@ function addPoint(x, y, edit) {
 function deletePoint(id) {
   const i = state.plot.points.findIndex(p => p.id === id);
   if (i < 0) return;
+  detachAssociations('point', [id]);
   state.plot.points.splice(i, 1);
   if (ptEditing === id) closePointEditor();
   renderAll();
@@ -1788,9 +2102,10 @@ function applyMode() {
   btnGrid.hidden = !isPlot();
   for (const b of modesEl.children) {
     const on = b.dataset.mode === state.mode;
-    b.setAttribute('aria-checked', on ? 'true' : 'false');
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
     b.tabIndex = on ? 0 : -1;
   }
+  plotEl.setAttribute('aria-labelledby', state.mode === 'field' ? 'tabField' : 'tabSpectrum');
   syncGridBtn();
 }
 
@@ -1814,9 +2129,16 @@ modesEl.addEventListener('click', e => {
 modesEl.addEventListener('keydown', e => {
   const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1
     : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+  const list = [...modesEl.children];
+  if (e.key === 'Home' || e.key === 'End') {
+    e.preventDefault();
+    const next = e.key === 'Home' ? list[0] : list[list.length - 1];
+    setMode(next.dataset.mode);
+    next.focus();
+    return;
+  }
   if (!step) return;
   e.preventDefault();
-  const list = [...modesEl.children];
   const i = list.indexOf(document.activeElement);
   const next = list[(Math.max(0, i) + step + list.length) % list.length];
   setMode(next.dataset.mode);
@@ -1880,5 +2202,9 @@ renderAll();
 if (embedMode && 'ResizeObserver' in window) {
   const embedObserver = new ResizeObserver(scheduleEmbedSizeReport);
   embedObserver.observe(invalidEmbed ? embedErrorEl : legendEl);
-  if (!invalidEmbed) { embedObserver.observe(chartEl); embedObserver.observe(plotEl); }
+  if (!invalidEmbed) {
+    embedObserver.observe(chartEl);
+    embedObserver.observe(plotEl);
+    embedObserver.observe(galleryEl);
+  }
 }

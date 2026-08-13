@@ -15,14 +15,15 @@
     <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 13V9"/><path d="M8 13V3"/><path d="M13 13V6"/></g></svg>
     <span>timelines</span>
   </div>
-  <div class="modes" id="modes" role="radiogroup" aria-label="Chart type">
-    <button type="button" class="mode-btn" data-mode="timeline" role="radio" aria-checked="true" tabindex="0">Timeline</button>
-    <button type="button" class="mode-btn" data-mode="spectrum" role="radio" aria-checked="false" tabindex="-1">Spectrum</button>
-    <button type="button" class="mode-btn" data-mode="field" role="radio" aria-checked="false" tabindex="-1">Field</button>
+  <div class="modes" id="modes" role="tablist" aria-label="Chart type">
+    <button type="button" class="mode-btn" id="tabTimeline" data-mode="timeline" role="tab" aria-selected="true" aria-controls="chart" tabindex="0">Timeline</button>
+    <button type="button" class="mode-btn" id="tabSpectrum" data-mode="spectrum" role="tab" aria-selected="false" aria-controls="plot" tabindex="-1">Spectrum</button>
+    <button type="button" class="mode-btn" id="tabField" data-mode="field" role="tab" aria-selected="false" aria-controls="plot" tabindex="-1">Grid</button>
   </div>
   <div class="readout" id="readout"></div>
   <nav class="toolbar" aria-label="Chart actions">
     <button type="button" class="btn tb-btn" id="btnGrid" aria-pressed="true" hidden>Grid</button>
+    <button type="button" class="btn tb-btn" id="btnImages">Add images</button>
     <button type="button" class="btn tb-btn" id="btnClear">Clear</button>
     <button type="button" class="btn tb-btn" id="btnImport">Import</button>
     <button type="button" class="btn tb-btn" id="btnExport">Export</button>
@@ -42,7 +43,7 @@
   This timeline embed is missing or invalid.
 </div>
 
-<main class="chart" id="chart">
+<main class="chart" id="chart" role="tabpanel" aria-labelledby="tabTimeline">
   <div class="axis-row">
     <div class="corner"></div>
     <div class="axis" id="axis"></div>
@@ -57,7 +58,7 @@
   </div>
 </main>
 
-<main class="plot" id="plot" hidden>
+<main class="plot" id="plot" role="tabpanel" aria-labelledby="tabSpectrum" hidden>
   <div class="pl-inner">
     <div class="pl-axes" id="plAxes">
       <div class="axchip" data-axis="x">
@@ -89,6 +90,18 @@
     </div>
   </div>
 </main>
+
+<section class="gallery" id="gallery" aria-labelledby="galleryTitle">
+  <div class="gallery-head">
+    <div>
+      <h2 id="galleryTitle">Images</h2>
+      <p id="gallerySummary">Upload images and associate them with a block or point.</p>
+    </div>
+    <button type="button" class="btn" id="galleryAdd">Add images</button>
+  </div>
+  <div class="image-grid" id="imageGrid" role="list"></div>
+  <button type="button" class="gallery-empty" id="galleryEmpty">Add your first image</button>
+</section>
 
 <div class="tooltip" id="tooltip" hidden></div>
 
@@ -149,6 +162,7 @@
 </dialog>
 
 <input type="file" id="fileImport" accept=".json,application/json" hidden>
+<input type="file" id="fileImages" accept="image/*" multiple hidden>
 <div class="toast" id="toast" hidden></div>
 
 <script src="app.js" defer></script>
